@@ -48,7 +48,7 @@ table{width:100%;border-collapse:collapse}.table-wrap{overflow:auto}th,td{paddin
     <div class="stat"><span>STAN W FIRMIE — H1</span><b id="sOwnH1">0</b></div>
   </section>
   <section class="panel" style="border:2px solid #2457d6;background:#f8fbff">
-    <div style="display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap"><div><div class="label" style="color:#2457d6;font-weight:900">Stan pojemników w Twojej firmie</div><div style="display:flex;gap:28px;margin-top:7px"><div><b style="font-size:30px" id="warehouseE2">0</b> E2</div><div><b style="font-size:30px" id="warehouseH1">0</b> H1</div></div><div class="sub" id="warehouseDate"></div></div><button class="btn primary" id="editStockBtn">Ustaw / zmień stan</button></div>
+    <div style="display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap"><div><div class="label" style="color:#2457d6;font-weight:900">Stan pojemników w Twojej firmie</div><div style="display:flex;gap:28px;margin-top:7px"><div><b style="font-size:30px" id="warehouseE2">0</b> E2</div><div><b style="font-size:30px" id="warehouseH1">0</b> H1</div></div><div class="sub" id="warehouseDate"></div><button class="btn small" onclick="stockHistory()">Historia korekt</button><div id="warehousePeriod"></div></div><button class="btn primary" id="editStockBtn">Ustaw / zmień stan</button></div>
   </section>
   <section class="panel">
     <div class="tabs"><button class="tab active" data-tab="balances">Salda firm</button><button class="tab" data-tab="docs">Dokumenty / dostawy</button></div>
@@ -92,7 +92,7 @@ table{width:100%;border-collapse:collapse}.table-wrap{overflow:auto}th,td{paddin
   <div id="usersList"></div>
   <div class="dialog-foot"><button class="btn" id="closeUsers">Zamknij</button></div>
 </div></div>
-<script>
+<div class="modal" id="historyModal"><div class="dialog" style="max-height:85vh;overflow:auto"><h2 id="historyTitle"></h2><div id="historyBody"></div><button class="btn" onclick="hide('historyModal')">Zamknij</button></div></div><script>
 const $=id=>document.getElementById(id), n=v=>Number(v)||0, esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cfg=window.APP_CONFIG||{}; let sb=null; let currentUser=null;
 let db={companies:[],deliveries:[],profiles:[],currentProfile:null,stock:{e2:0,h1:0,date:'',updatedAt:''}};
@@ -102,7 +102,7 @@ const canDelete=()=>db.currentProfile?.role==='admin';
 const canManageUsers=()=>db.currentProfile?.role==='admin';
 function profileName(id){if(!id)return 'Starszy wpis — brak danych';const p=db.profiles.find(x=>x.id===id);return p?(p.displayName||p.email||'Użytkownik'):'Nieznany użytkownik'}
 function fmtDateTime(v){if(!v)return '';try{return new Date(v).toLocaleString('pl-PL')}catch{return v}}
-function today(){return new Date().toISOString().slice(0,10)} function show(id){$(id).classList.add('show')} function hide(id){$(id).classList.remove('show')}
+function today(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())} function show(id){$(id).classList.add('show')} function hide(id){$(id).classList.remove('show')}
 function setSync(t){$('syncState').textContent=t} function fail(msg){console.error(msg);alert(msg?.message||msg||'Wystąpił błąd.')}
 function ensureConfig(){if(!cfg.supabaseUrl||!cfg.supabaseKey||cfg.supabaseUrl.includes('TWOJ-')){$('loginError').textContent='Brak konfiguracji Supabase. Uzupełnij plik config.js.';$('loginError').classList.remove('hidden');return false}return true}
 async function init(){if(!ensureConfig())return; sb=window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseKey); const {data:{session}}=await sb.auth.getSession(); await sessionChanged(session); sb.auth.onAuthStateChange((_event,session)=>setTimeout(()=>sessionChanged(session),0));}
@@ -115,19 +115,21 @@ async function sessionChanged(session){
 }
 $('loginForm').onsubmit=async e=>{e.preventDefault();$('loginError').classList.add('hidden');const {error}=await sb.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});if(error){$('loginError').textContent='Nie udało się zalogować: '+error.message;$('loginError').classList.remove('hidden')}};
 $('logoutBtn').onclick=()=>sb.auth.signOut();
+async function allRows(table, order){let rows=[];for(let i=0;;i+=500){const r=await sb.from(table).select('*').order(order).order('id').range(i,i+499);if(r.error)return r;rows.push(...r.data);if(r.data.length<500)return {data:rows};}}
 async function loadAll(){
   setSync('Pobieranie danych…');
-  const [c,d,s,p]=await Promise.all([
+  const [c,d,s,p,bh,sh]=await Promise.all([
     sb.from('companies').select('*').order('name'),
-    sb.from('deliveries').select('*').order('delivery_date',{ascending:false}),
+    allRows('deliveries','delivery_date'),
     sb.from('warehouse_stock').select('*').eq('id',1).maybeSingle(),
-    sb.from('profiles').select('*').order('email')
+    sb.from('profiles').select('*').order('email'),allRows('balance_history','id'),allRows('stock_history','id')
   ]);
-  if(c.error||d.error||s.error||p.error){
-    const err=c.error||d.error||s.error||p.error;
+  if(c.error||d.error||s.error||p.error||bh.error||sh.error){
+    const err=c.error||d.error||s.error||p.error||bh.error||sh.error;
     if(err?.message?.toLowerCase().includes('profiles')) alert('Najpierw uruchom plik aktualizacja-role-uzytkownicy.sql w Supabase SQL Editor.');
     return fail(err);
   }
+  db.balanceHistory=bh.data;db.stockHistory=sh.data;
   db.profiles=(p.data||[]).map(x=>({id:x.user_id,email:x.email||'',displayName:x.display_name||'',role:x.role||'viewer'}));
   db.currentProfile=db.profiles.find(x=>x.id===currentUser?.id)||null;
   db.companies=(c.data||[]).map(x=>({id:x.id,name:x.name,initialDate:x.initial_date||'',initialE2:n(x.initial_e2),initialH1:n(x.initial_h1),notes:x.notes||''}));
@@ -146,7 +148,13 @@ async function loadAll(){
 function dateOK(date,from,to){return(!from||date>=from)&&(!to||date<=to)}
 function companyBalanceAt(c,to){let e2=n(c.initialE2),h1=n(c.initialH1);for(const d of db.deliveries){if(d.companyId!==c.id)continue;if(c.initialDate&&d.date<c.initialDate)continue;if(to&&d.date>to)continue;e2+=n(d.e2In)-n(d.e2Out);h1+=n(d.h1In)-n(d.h1Out)}return{e2,h1}}
 function companyPeriod(c,from,to){let before;if(from){const x=new Date(from+'T12:00:00');x.setDate(x.getDate()-1);before=companyBalanceAt(c,x.toISOString().slice(0,10))}else before={e2:n(c.initialE2),h1:n(c.initialH1)};const moves=db.deliveries.filter(d=>d.companyId===c.id&&dateOK(d.date,from,to));const sums=k=>moves.reduce((a,d)=>a+n(d[k]),0);return{before,end:companyBalanceAt(c,to||null),e2In:sums('e2In'),e2Out:sums('e2Out'),h1In:sums('h1In'),h1Out:sums('h1Out'),count:moves.length}}
-function warehouseCurrent(){let e2=n(db.stock.e2),h1=n(db.stock.h1);if(!db.stock.date)return{e2,h1,moves:0};let moves=0;for(const d of db.deliveries){let include=d.date>db.stock.date;if(d.date===db.stock.date&&db.stock.updatedAt&&d.createdAt){include=new Date(d.createdAt)>new Date(db.stock.updatedAt)}if(!include)continue;e2+=n(d.e2In)-n(d.e2Out);h1+=n(d.h1In)-n(d.h1Out);moves++}return{e2,h1,moves}}
+function warehouseAt(day){const anchors=(db.stockHistory||[]).filter(s=>s.stock_date<=day).sort((a,b)=>b.stock_date.localeCompare(a.stock_date)||b.id-a.id);const s=anchors[0];if(!s)return null;let e2=s.e2,h1=s.h1;for(const d of db.deliveries){if(d.date>day)continue;if(d.date>s.stock_date||(d.date===s.stock_date&&new Date(d.createdAt)>new Date(s.changed_at))){e2+=d.e2In-d.e2Out;h1+=d.h1In-d.h1Out}}return {e2,h1};}
+function warehouseCurrent(){return warehouseAt(today())||{e2:null,h1:null};}
+function prevDay(day){const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);return d.toISOString().slice(0,10)}
+function renderWarehousePeriod(from,to){const end=to||today(), start=from?warehouseAt(prevDay(from)):null, finish=warehouseAt(end);const moves=db.deliveries.filter(d=>dateOK(d.date,from,end));const sum=k=>moves.reduce((a,d)=>a+d[k],0);const incoming={e2:sum('e2In'),h1:sum('h1In')},outgoing={e2:sum('e2Out'),h1:sum('h1Out')};const correction=start&&finish?{e2:finish.e2-start.e2-incoming.e2+outgoing.e2,h1:finish.h1-start.h1-incoming.h1+outgoing.h1}:null;const row=(label,v)=>`<tr><td>${label}</td><td>${v?.e2??'Brak danych'}</td><td>${v?.h1??'Brak danych'}</td></tr>`;$('warehousePeriod').innerHTML=from&&from>end?'Nieprawidłowy zakres dat.':`<h3>Stan historyczny całego zakładu: ${esc(from||'od początku')} – ${esc(end)}</h3><table><thead><tr><th>Pozycja</th><th>E2</th><th>H1</th></tr></thead><tbody>${row('Stan przed okresem',start)}${row('Przyjęto',incoming)}${row('Oddano',outgoing)}${row('Różnica wynikająca z korekt bazowych',correction)}${row('Stan na koniec dnia',finish)}</tbody></table><div class="mini">Stan odtworzony z zapisanych stanów bazowych i obecnych dokumentów. Brak danych przed pierwszym znanym stanem.</div>`;}
+function historyShow(title,rows){$('historyTitle').textContent=title;$('historyBody').innerHTML=rows||'Brak zapisów';show('historyModal')}
+window.balanceHistory=id=>historyShow('Historia salda: '+companyName(id),(db.balanceHistory||[]).filter(r=>r.company_id===id).reverse().map(r=>`<p><b>${esc(fmtDateTime(r.changed_at))}</b> · ${esc(r.actor?profileName(r.actor):'Autor nieznany / zapis zastany')}<br>${r.old_values?esc(JSON.stringify(r.old_values)):'Brak poprzedniej wartości'} → ${esc(JSON.stringify(r.new_values))}</p>`).join(''));
+function stockHistory(){historyShow('Historia stanów bazowych',(db.stockHistory||[]).slice().reverse().map(r=>`<p><b>${esc(r.stock_date)}</b> · E2 ${r.e2}, H1 ${r.h1}<br>Zapis: ${esc(fmtDateTime(r.changed_at))} · ${esc(r.actor?profileName(r.actor):'Autor nieznany / zapis zastany')}</p>`).join(''))}
 function balanceText(v){const cls=v>0?'pos':v<0?'neg':'zero';return `<span class="saldo ${cls}">${Math.abs(n(v)).toLocaleString('pl-PL')}</span>`} function balanceDirection(v){return v>0?'My zalegamy firmie':v<0?'Firma zalega nam':'Rozliczone'} function companyName(id){return db.companies.find(c=>c.id===id)?.name||'Usunięta firma'}
 function refreshSelects(){const sorted=[...db.companies].sort((a,b)=>a.name.localeCompare(b.name,'pl'));const keep=$('companyFilter').value;$('companyFilter').innerHTML='<option value="">Wszystkie firmy</option>'+sorted.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');$('companyFilter').value=keep;$('dCompany').innerHTML=sorted.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}
 
@@ -190,6 +198,7 @@ function render(){
   $('companyList').innerHTML=companies.map(c=>{
     const p=companyPeriod(c,from,to);
     const actions=[
+      `<button class="btn small" onclick="balanceHistory('${c.id}')">Historia salda</button>`,
       canWrite()?`<button class="btn small" onclick="newDeliveryFor('${c.id}')">+ Dostawa</button>`:'',
       `<button class="btn small" onclick="printCompanyReport('${c.id}')">PDF / drukuj</button>`,
       canWrite()?`<button class="btn small" onclick="editCompany('${c.id}')">Edytuj</button>`:'',
@@ -211,11 +220,12 @@ function render(){
   $('sCompanies').textContent=db.companies.length;
   const e2Owe=balances.reduce((a,b)=>a+Math.max(0,n(b.e2)),0),e2Owed=balances.reduce((a,b)=>a+Math.max(0,-n(b.e2)),0),h1Owe=balances.reduce((a,b)=>a+Math.max(0,n(b.h1)),0),h1Owed=balances.reduce((a,b)=>a+Math.max(0,-n(b.h1)),0);
   $('sE2Owe').textContent=e2Owe.toLocaleString('pl-PL');$('sE2Owed').textContent=e2Owed.toLocaleString('pl-PL');$('sH1Owe').textContent=h1Owe.toLocaleString('pl-PL');$('sH1Owed').textContent=h1Owed.toLocaleString('pl-PL');$('sDocs').textContent=deliveries.length;
-  const ws=warehouseCurrent();for(const id of ['sOwnE2','warehouseE2'])$(id).textContent=ws.e2.toLocaleString('pl-PL');for(const id of ['sOwnH1','warehouseH1'])$(id).textContent=ws.h1.toLocaleString('pl-PL');
+  const ws=warehouseCurrent();for(const id of ['sOwnE2','warehouseE2'])$(id).textContent=ws.e2?.toLocaleString('pl-PL')??'Brak danych';for(const id of ['sOwnH1','warehouseH1'])$(id).textContent=ws.h1?.toLocaleString('pl-PL')??'Brak danych';
+  renderWarehousePeriod(from,to);
   $('warehouseDate').textContent=db.stock.date?`Stan bazowy ustawiono ${db.stock.date}: E2 ${db.stock.e2}, H1 ${db.stock.h1}. Aktualny stan jest liczony automatycznie z dostaw.`:'Stan bazowy nie został jeszcze ustawiony.';
 }
 function openDelivery(data,companyId){if(!canWrite())return alert('Twoje konto ma tylko podgląd.');if(!db.companies.length){alert('Najpierw dodaj firmę.');return openCompany()}$('deliveryTitle').textContent=data?'Edytuj dostawę':'Dodaj dostawę';$('editDeliveryId').value=data?.id||'';$('dCompany').value=data?.companyId||companyId||db.companies[0].id;$('dDate').value=data?.date||today();$('dDocument').value=data?.document||'';$('e2In').value=n(data?.e2In);$('e2Out').value=n(data?.e2Out);$('h1In').value=n(data?.h1In);$('h1Out').value=n(data?.h1Out);$('dNotes').value=data?.notes||'';show('deliveryModal')}
-function openCompany(data){if(!canWrite())return alert('Twoje konto ma tylko podgląd.');$('editCompanyId').value=data?.id||'';$('cName').value=data?.name||'';$('cInitialDate').value=data?.initialDate||today();$('cE2').value=n(data?.initialE2);$('cH1').value=n(data?.initialH1);$('cNotes').value=data?.notes||'';show('companyModal')}
+function openCompany(data){if(!canWrite())return alert('Twoje konto ma tylko podgląd.');$('editCompanyId').value=data?.id||'';$('cName').value=data?.name||'';$('cInitialDate').value=data?data.initialDate:(canDelete()?today():'');for(const id of ['cInitialDate','cE2','cH1'])$(id).disabled=!canDelete();$('cE2').value=n(data?.initialE2);$('cH1').value=n(data?.initialH1);$('cNotes').value=data?.notes||'';show('companyModal')}
 window.newDeliveryFor=id=>openDelivery(null,id);window.editDelivery=id=>openDelivery(db.deliveries.find(d=>d.id===id));window.editCompany=id=>openCompany(db.companies.find(c=>c.id===id));
 window.printCompanyReport=id=>{
   const c=db.companies.find(x=>x.id===id);if(!c)return;
@@ -321,9 +331,9 @@ async function confirmProtectedDelete(){
 window.removeDelivery=id=>openDeleteConfirmation('delivery',id);
 window.removeCompany=id=>openDeleteConfirmation('company',id);
 
-$('saveCompany').onclick=async()=>{if(!canWrite())return alert('Brak uprawnień do zapisu.');if(!$('companyForm').reportValidity())return;const id=$('editCompanyId').value,payload={name:$('cName').value.trim(),initial_date:$('cInitialDate').value||null,initial_e2:n($('cE2').value),initial_h1:n($('cH1').value),notes:$('cNotes').value.trim()||null};setSync('Zapisywanie…');let r=id?await sb.from('companies').update(payload).eq('id',id):await sb.from('companies').insert(payload);if(r.error)return fail(r.error);hide('companyModal');await loadAll()};
+$('saveCompany').onclick=async()=>{if(!canWrite())return alert('Brak uprawnień do zapisu.');if(!$('companyForm').reportValidity())return;const id=$('editCompanyId').value,payload={name:$('cName').value.trim(),initial_date:$('cInitialDate').value||null,initial_e2:n($('cE2').value),initial_h1:n($('cH1').value),notes:$('cNotes').value.trim()||null};if(!canDelete()&&id){delete payload.initial_date;delete payload.initial_e2;delete payload.initial_h1;}setSync('Zapisywanie…');let r=id?await sb.from('companies').update(payload).eq('id',id):await sb.from('companies').insert(payload);if(r.error)return fail(r.error);hide('companyModal');await loadAll()};
 $('saveDelivery').onclick=async()=>{if(!canWrite())return alert('Brak uprawnień do zapisu.');if(!$('deliveryForm').reportValidity())return;const id=$('editDeliveryId').value,payload={company_id:$('dCompany').value,delivery_date:$('dDate').value,document_no:$('dDocument').value.trim(),e2_in:n($('e2In').value),e2_out:n($('e2Out').value),h1_in:n($('h1In').value),h1_out:n($('h1Out').value),notes:$('dNotes').value.trim()||null};setSync('Zapisywanie…');let r=id?await sb.from('deliveries').update(payload).eq('id',id):await sb.from('deliveries').insert(payload);if(r.error)return fail(r.error);hide('deliveryModal');await loadAll()};
-function openStock(){if(!canWrite())return alert('Twoje konto ma tylko podgląd.');$('stockE2').value=db.stock.e2;$('stockH1').value=db.stock.h1;$('stockDate').value=db.stock.date||today();show('stockModal')}
+function openStock(){if(!canWrite())return alert('Twoje konto ma tylko podgląd.');$('stockE2').value=db.stock.e2;$('stockH1').value=db.stock.h1;$('stockDate').value=today();$('stockDate').max=today();show('stockModal')}
 $('saveStock').onclick=async()=>{if(!canWrite())return alert('Brak uprawnień do zapisu.');if(!$('stockForm').reportValidity())return;setSync('Zapisywanie…');const {error}=await sb.from('warehouse_stock').upsert({id:1,e2:n($('stockE2').value),h1:n($('stockH1').value),stock_date:$('stockDate').value,updated_at:new Date().toISOString()});if(error)return fail(error);hide('stockModal');await loadAll()};
 $('usersBtn').onclick=()=>{if(!canManageUsers())return;renderUsers();show('usersModal')};$('closeUsers').onclick=()=>hide('usersModal');$('stockBtn').onclick=openStock;$('editStockBtn').onclick=openStock;$('companyBtn').onclick=()=>openCompany();$('deliveryBtn').onclick=()=>openDelivery();$('cancelStock').onclick=()=>hide('stockModal');$('cancelCompany').onclick=()=>hide('companyModal');$('cancelDelivery').onclick=()=>hide('deliveryModal');
 $('cancelDelete').onclick=()=>{pendingDelete=null;$('deletePassword').value='';hide('deleteModal')};
